@@ -1,23 +1,23 @@
 import {
+  BufferGeometry,
   CanvasTexture,
-  type BufferGeometry,
   Color,
   DirectionalLight,
-  Group,
+  Float32BufferAttribute,
   HemisphereLight,
+  Group,
   ImageBitmapLoader,
+  type Material,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
-  MeshPhysicalMaterial,
+  MeshStandardMaterial,
   NeutralToneMapping,
   PerspectiveCamera,
   PlaneGeometry,
   Quaternion,
   Raycaster,
   Scene,
-  Shape,
-  ShapeGeometry,
   SRGBColorSpace,
   Texture,
   Vector2,
@@ -34,6 +34,9 @@ const Y = new Vector3(0, 1, 0);
 const Z = new Vector3(0, 0, 1);
 const BLUE = "#00aeef";
 const INK = "#24272a";
+/** Half the width of a tile on a block's side, and the radius of its corners. */
+const TILE = 0.463;
+const TILE_CORNER = 0.05;
 const mod = (n: number, m: number) => ((n % m) + m) % m;
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 /** Lets the page breathe between two pieces of heavy work. */
@@ -59,7 +62,7 @@ export interface Cube {
 }
 
 interface Block {
-  group: Group;
+  mesh: Mesh;
   /** Place in the cube: -1, 0 or 1 on each axis. */
   home: Vector3;
   lift: number;
@@ -113,22 +116,45 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
     renderer.initTexture(texture);
     return texture;
   };
-  const satin = { roughness: 0.55, clearcoat: 0.35, clearcoatRoughness: 0.2 };
-  const gloss = { roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 };
-  const body = new MeshPhysicalMaterial({ color: "#eef1f2", ...gloss });
-  const ink = new MeshPhysicalMaterial({ color: INK, ...gloss });
+  // No clear coat: with no surroundings to reflect, it turns the edges of the blocks black.
+  const satin = { roughness: 0.5 };
+  const gloss = { roughness: 0.3 };
+  const ink = new MeshStandardMaterial({ color: INK, ...gloss });
   // Deeper than the brand values: the lights bring them back up.
-  const blue = new MeshPhysicalMaterial({ color: "#009fe3", ...satin });
-  const green = new MeshPhysicalMaterial({ color: "#79b82b", ...satin });
+  const blue = new MeshStandardMaterial({ color: "#009fe3", ...satin });
+  const green = new MeshStandardMaterial({ color: "#79b82b", ...satin });
+  /** The inner sides, top and bottom of every block: one colour each. */
+  const plain = new MeshStandardMaterial({ vertexColors: true, ...satin });
   const sides = [0, 1, 2, 3].map(
     () =>
-      new MeshPhysicalMaterial({
+      new MeshStandardMaterial({
         color: "#b9c0c4",
-        roughness: 0.5,
-        clearcoat: 0.6,
-        clearcoatRoughness: 0.1,
+        ...satin,
       }),
   );
+  // Each side of a block is a rounded tile in a white frame. The frame is painted by the
+  // shader: tiles laid over the blocks shimmer along their edges on a phone's screen.
+  const frameColor = new Color("#eef1f2").toArray().map((n) => n.toFixed(4));
+  const paintFrame: Material["onBeforeCompile"] = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 spot;\nvarying vec2 vSpot;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSpot = spot;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vSpot;")
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        vec2 corner = abs(vSpot) - ${(TILE - TILE_CORNER).toFixed(4)};
+        float beyond = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - ${TILE_CORNER.toFixed(4)};
+        float tile = clamp(0.5 - beyond / max(fwidth(beyond), 0.0001), 0.0, 1.0);
+        diffuseColor.rgb = mix(vec3(${frameColor.join(", ")}), diffuseColor.rgb, tile);`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= tile;",
+      );
+  };
+  for (const material of [plain, ...sides]) material.onBeforeCompile = paintFrame;
   const dress = (side: number, texture: Texture) => {
     const material = sides[side];
     material.map = texture;
@@ -143,25 +169,59 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
   // ---- Geometry --------------------------------------------------------------
 
   const box = new RoundedBoxGeometry(0.985, 0.985, 0.985, 4, 0.055);
-  /** A rounded tile showing one ninth of a picture. */
-  const tile = (column: number, row: number) => {
-    const half = 0.463;
-    const r = 0.05;
-    const s = new Shape();
-    s.moveTo(-half + r, -half);
-    s.lineTo(half - r, -half).quadraticCurveTo(half, -half, half, -half + r);
-    s.lineTo(half, half - r).quadraticCurveTo(half, half, half - r, half);
-    s.lineTo(-half + r, half).quadraticCurveTo(-half, half, -half, half - r);
-    s.lineTo(-half, -half + r).quadraticCurveTo(-half, -half, -half + r, -half);
-    const geometry = new ShapeGeometry(s, 8);
-    const { position, uv } = geometry.attributes;
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, (column + position.getX(i) + 0.5) / 3, (row + position.getY(i) + 0.5) / 3);
+  /** The four upright sides, and the way right is for someone looking at each. */
+  const upright = [0, 1, 2, 3].map((side) => ({
+    normal: new Vector3(0, 0, 1).applyAxisAngle(Y, side * QUARTER).round(),
+    right: new Vector3(1, 0, 0).applyAxisAngle(Y, side * QUARTER).round(),
+  }));
+  const greenTile = green.color.toArray();
+  const blueTile = blue.color.toArray();
+  /** One block: its plain sides, followed by those showing a ninth of a picture. */
+  const buildBlock = (home: Vector3) => {
+    const from = box.attributes;
+    const perSide = from.position.count / 6;
+    const faces = [X, X, Y, Y, Z, Z].map((axis, i) => {
+      const normal = axis.clone().multiplyScalar(i % 2 ? -1 : 1);
+      const side = upright.findIndex((u) => u.normal.equals(normal));
+      return { start: i * perSide, normal, side, picture: side >= 0 && home.dot(normal) === 1 };
+    });
+    faces.sort((a, b) => Number(a.picture) - Number(b.picture));
+
+    const position: number[] = [];
+    const normals: number[] = [];
+    const spot: number[] = [];
+    const uv: number[] = [];
+    const color: number[] = [];
+    const at = new Vector3();
+    const geometry = new BufferGeometry();
+    const materials: Material[] = [plain];
+    let plainCount = 0;
+    for (const { start, side, picture } of faces) {
+      const right = side < 0 ? X : upright[side].right;
+      const up = side < 0 ? Z : Y;
+      if (picture) {
+        geometry.addGroup(position.length / 3, perSide, materials.length);
+        materials.push(sides[side]);
+      } else plainCount += perSide;
+      for (let i = start; i < start + perSide; i++) {
+        at.fromBufferAttribute(from.position, i);
+        const x = at.dot(right);
+        const y = at.dot(up);
+        position.push(at.x, at.y, at.z);
+        normals.push(from.normal.getX(i), from.normal.getY(i), from.normal.getZ(i));
+        spot.push(x, y);
+        uv.push((home.dot(right) + x + 1.5) / 3, (home.y + y + 1.5) / 3);
+        color.push(...(side < 0 ? blueTile : greenTile));
+      }
     }
-    return geometry;
+    geometry.addGroup(0, plainCount, 0);
+    geometry.setAttribute("position", new Float32BufferAttribute(position, 3));
+    geometry.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+    geometry.setAttribute("spot", new Float32BufferAttribute(spot, 2));
+    geometry.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+    geometry.setAttribute("color", new Float32BufferAttribute(color, 3));
+    return new Mesh(geometry, materials);
   };
-  const tiles: BufferGeometry[] = [];
-  for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) tiles.push(tile(column, row));
 
   // ---- The cube --------------------------------------------------------------
 
@@ -181,34 +241,11 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
       for (let z = -1; z <= 1; z++) {
         if (!x && !y && !z) continue;
         const home = new Vector3(x, y, z);
-        const group = new Group();
-        const mesh = new Mesh(box, body);
-        mesh.userData.block = blocks.length;
+        const mesh = buildBlock(home);
         bodies.push(mesh);
-        group.add(mesh);
-
-        for (let side = 0; side < 4; side++) {
-          const angle = side * QUARTER;
-          const normal = new Vector3(0, 0, 1).applyAxisAngle(Y, angle).round();
-          const right = new Vector3(1, 0, 0).applyAxisAngle(Y, angle).round();
-          const outer = home.dot(normal) === 1;
-          const face = outer
-            ? new Mesh(tiles[(y + 1) * 3 + home.dot(right) + 1], sides[side])
-            : new Mesh(tiles[4], green);
-          face.position.copy(normal).multiplyScalar(0.4965);
-          face.rotation.y = angle;
-          group.add(face);
-        }
-        for (const up of [1, -1]) {
-          const face = new Mesh(tiles[4], blue);
-          face.position.y = up * 0.4965;
-          face.rotation.x = -up * QUARTER;
-          group.add(face);
-        }
-
-        pose.add(group);
+        pose.add(mesh);
         blocks.push({
-          group,
+          mesh,
           home,
           lift: 0,
           delay: random() * 0.55,
@@ -267,7 +304,6 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
   let clock = 0;
   let idle = 0;
   let open = 0;
-  let scroll = 0;
   let paused = false;
   let shown = 0;
   let onScreen = true;
@@ -367,18 +403,15 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
       } else twistAngle = easeInOut(twist.progress) * Math.PI * 2 * twist.direction;
     }
 
-    // Comes apart as the hero leaves, once all of it (it can be taller than a phone) has been seen.
-    const past = window.scrollY - Math.max(0, area.offsetHeight - window.innerHeight);
-    scroll = still ? 0 : MathUtils.clamp(past / window.innerHeight, 0, 1);
-    const wish = Math.min(0.2, motion * 0.022) + (twist ? 0.06 : 0) + scroll * 0.9;
+    const wish = Math.min(0.04, motion * 0.022) + (twist ? 0.04 : 0);
     open = still ? 0 : MathUtils.damp(open, wish, 5, dt);
 
     lookEased.x = MathUtils.damp(lookEased.x, look.x, 4, dt);
     lookEased.y = MathUtils.damp(lookEased.y, look.y, 4, dt);
     const arrive = still ? 1 : easeOut(MathUtils.clamp(clock / 2.4, 0, 1));
     pose.rotation.set(
-      0.4 + lookEased.y * 0.14 + scroll * 0.5,
-      -0.56 + lookEased.x * 0.24 + dragYaw + (1 - arrive) * 2.6 + scroll * 1.1,
+      0.4 + lookEased.y * 0.14,
+      -0.56 + lookEased.x * 0.24 + dragYaw + (1 - arrive) * 2.6,
       Math.sin(idle * 0.6) * 0.02,
     );
     pose.position.y = Math.sin(idle * 0.95) * 0.07 + 0.12;
@@ -395,7 +428,7 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
     for (const b of blocks) {
       const layer = b.home.y + 1;
       turn.setFromAxisAngle(Y, yaw[layer]);
-      const g = b.group;
+      const g = b.mesh;
       const reach =
         hit && !drag ? Math.exp(-(g.getWorldPosition(world).distanceToSquared(hit) / 0.85)) * 0.2 : 0;
       b.lift = still ? 0 : MathUtils.damp(b.lift, reach, 8, dt);
@@ -437,7 +470,7 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
       }
       l.mesh.scale.setScalar(Math.max(0.001, l.size * t));
     }
-    shadow.material.opacity = arrive * (1 - scroll) * (0.9 - Math.sin(idle * 0.95) * 0.1);
+    shadow.material.opacity = arrive * (0.9 - Math.sin(idle * 0.95) * 0.1);
   }
 
   function tick(now: number) {
@@ -460,26 +493,37 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
   const control = new AbortController();
   const { signal } = control;
 
+  let width = 0;
+  let height = 0;
   const fit = () => {
     const { clientWidth: w, clientHeight: h } = canvas;
-    if (!w || !h) return;
+    if (!w || !h || (w === width && h === height)) return;
+    width = w;
+    height = h;
     // Sharp, within what a modest graphics chip can fill sixty times a second.
-    renderer.setPixelRatio(
-      Math.min(Math.max(window.devicePixelRatio, 1.4), 1.75, Math.sqrt(2.6e6 / (w * h))),
-    );
+    renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio, 1.4), 2, Math.sqrt(2.6e6 / (w * h))));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     // The canvas reaches past its frame (see HeroCube), so nothing is cut off in flight.
     const distance = (2.62 * OVERSCAN) / Math.sin(MathUtils.degToRad(camera.fov / 2));
-    camera.position.set(0, 0, distance / Math.min(1, camera.aspect));
+    camera.position.z = distance / Math.min(1, camera.aspect);
+    // Close round the cube: some phones have little depth precision to share out.
+    camera.near = camera.position.z - 9;
+    camera.far = camera.position.z + 9;
     camera.updateProjectionMatrix();
+    // Resizing wipes the canvas, so it is painted again before anyone sees it.
+    update(0);
+    renderer.render(scene, camera);
     invalidate();
   };
   const resize = new ResizeObserver(fit);
-  const watch = new IntersectionObserver(([e]) => {
-    onScreen = e.isIntersecting;
-    if (onScreen) invalidate();
-  });
+  const watch = new IntersectionObserver(
+    (entries) => {
+      onScreen = entries[entries.length - 1].isIntersecting;
+      if (onScreen) invalidate();
+    },
+    { rootMargin: "25%" },
+  );
   document.addEventListener("visibilitychange", () => !document.hidden && invalidate(), { signal });
 
   const aim = (e: PointerEvent) => {
@@ -522,6 +566,7 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
       if (e.button !== 0 || onControl(e)) return;
       aim(e);
       raycaster.setFromCamera(pointer, camera);
+      pointing = false;
       if (!raycaster.intersectObjects(bodies, false).length) return;
       if (e.pointerType === "mouse") e.preventDefault();
       if (twist) twist.rush = true;
@@ -587,8 +632,8 @@ export async function createCube({ canvas, area, images, still, onSelect }: Opti
       area.style.cursor = "";
       textures.forEach((t) => t?.dispose());
       shadowTexture.dispose();
-      [box, ...tiles].forEach((g) => g.dispose());
-      [body, ink, blue, green, ...sides].forEach((material) => material.dispose());
+      [box, ...bodies.map((mesh) => mesh.geometry)].forEach((g) => g.dispose());
+      [plain, ink, blue, green, ...sides].forEach((material) => material.dispose());
       renderer.dispose();
     },
   };

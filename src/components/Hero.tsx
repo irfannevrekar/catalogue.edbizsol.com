@@ -1,8 +1,6 @@
 "use client";
 
 import { ArrowDown, Pause, Play } from "lucide-react";
-import { useScroll, useTransform } from "motion/react";
-import * as m from "motion/react-m";
 import { useEffect, useRef, useState } from "react";
 import { catalogue, experienceNumber } from "@/data/catalogue";
 import { HeroCube } from "./HeroCube";
@@ -26,9 +24,6 @@ export function Hero() {
     return () => observer.disconnect();
   }, []);
 
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
-  const drift = useTransform(scrollYProgress, [0, 1], ["0%", "-8%"]);
-
   const paused = stopped || held || !visible;
 
   return (
@@ -37,12 +32,9 @@ export function Hero() {
       ref={ref}
       className="relative flex min-h-svh touch-pan-y flex-col overflow-hidden pt-28"
     >
-      <m.div
-        style={{ y: drift }}
-        className="pointer-events-none absolute right-[-28vw] bottom-24 h-[40svh] w-[125vw] sm:right-[-18vw] sm:h-[52svh] sm:w-[100vw] lg:top-[6svh] lg:right-[-6.5vw] lg:bottom-auto lg:h-[84svh] lg:w-[58vw]"
-      >
+      <div className="pointer-events-none absolute right-[-28vw] bottom-24 h-[40svh] w-[125vw] sm:right-[-18vw] sm:h-[52svh] sm:w-[100vw] lg:top-[6svh] lg:right-[-6.5vw] lg:bottom-auto lg:h-[84svh] lg:w-[58vw]">
         <HeroCube area={ref} active={active} paused={stopped} onSelect={setActive} />
-      </m.div>
+      </div>
 
       <div className="relative flex flex-1 flex-col px-gutter lg:justify-center lg:pb-6">
         <p className="hero-fade text-[0.8rem] font-semibold tracking-[0.14em] text-soft">
@@ -81,7 +73,8 @@ export function Hero() {
         onPointerLeave={() => setHeld(false)}
       >
         <div className="flex-1">
-          <p aria-hidden className="pb-3 font-medium lg:hidden">
+          {/* Always one line: a second would move the whole page each time it came round. */}
+          <p aria-hidden className="pb-3 font-medium whitespace-nowrap max-[340px]:text-[0.9rem] lg:hidden">
             {catalogue[active].title}
           </p>
           <ol
