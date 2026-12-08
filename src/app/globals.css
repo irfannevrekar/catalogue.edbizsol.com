@@ -1,0 +1,311 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f4f6f5;
+  --color-ink: #2b2c2e;
+  --color-soft: #595f63;
+  --color-line: #d3d8d8;
+  --color-night: #16181a;
+  --color-brand-blue: #00aeef;
+  --color-brand-green: #8dc63f;
+  --color-deep-blue: #00719f;
+
+  --font-display: var(--font-newsreader), "Iowan Old Style", Georgia, serif;
+  --font-sans: var(--font-hanken), ui-sans-serif, system-ui, sans-serif;
+
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out-soft: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+:root {
+  --gutter: clamp(1.25rem, 4.4vw, 5.5rem);
+}
+
+html {
+  background: var(--color-paper);
+  scroll-padding-top: 5rem;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  overflow-x: clip;
+}
+
+@media (min-width: 1700px) {
+  body {
+    font-size: 1.1875rem;
+  }
+}
+
+::selection {
+  background: var(--color-brand-blue);
+  color: var(--color-ink);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-deep-blue);
+    outline-offset: 4px;
+  }
+
+  .on-dark :focus-visible,
+  .on-dark:focus-visible {
+    outline-color: #fff;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+  font-weight: 340;
+  letter-spacing: -0.032em;
+  line-height: 0.98;
+  text-wrap: balance;
+}
+
+@utility px-gutter {
+  padding-inline: var(--gutter);
+}
+
+/* ---------- Hero ---------- */
+
+.hero-title {
+  font-size: clamp(2.2rem, 11.6vw, 5rem);
+}
+
+/* On wide screens, take whatever height the rest of the hero leaves free. */
+@media (min-width: 1024px) {
+  .hero-title {
+    font-size: clamp(3.2rem, min(6.5vw, (100svh - 29rem) / 3.95), 8.5rem);
+  }
+}
+
+.hero-line {
+  display: block;
+  overflow: hidden;
+  /* Room for descenders inside the mask. */
+  padding-block: 0.06em 0.16em;
+  margin-block: -0.06em -0.16em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-line > span {
+    display: block;
+    animation: rise 1.15s var(--ease-out-soft) both;
+    animation-delay: calc(0.12s + var(--i) * 0.09s);
+  }
+
+  .hero-fade {
+    animation: settle 1s var(--ease-out-soft) both;
+    animation-delay: calc(0.5s + var(--i, 0) * 0.1s);
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(112%) rotate(2.5deg);
+    transform-origin: 0 100%;
+  }
+}
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes fill-line {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.hero-timer {
+  transform-origin: 0 50%;
+  animation: fill-line 6.4s linear both;
+}
+
+.hero-timer[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-timer {
+    animation: none;
+  }
+}
+
+/* ---------- Buttons ---------- */
+
+/* A single diagonal stroke sweeps through the button on hover. */
+.stroke-button {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  transition: color 0.35s var(--ease-out-soft);
+}
+
+.stroke-button::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -60% -22%;
+  background: var(--sweep, var(--color-brand-blue));
+  transform: translateX(-112%) skewX(-40deg);
+  transition: transform 0.6s var(--ease-out-soft);
+}
+
+.arrow {
+  transition: transform 0.45s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .stroke-button:hover::before,
+  .stroke-button:focus-visible::before {
+    transform: translateX(0) skewX(-40deg);
+  }
+
+  .stroke-button:hover,
+  .stroke-button:focus-visible {
+    color: var(--sweep-ink, var(--color-ink));
+  }
+
+  :is(.stroke-button, .arrow-link):hover .arrow-out {
+    transform: translate(3px, -3px);
+  }
+
+  :is(.stroke-button, .arrow-link):hover .arrow-down {
+    transform: translateY(4px);
+  }
+
+  :is(.stroke-button, .arrow-link):hover .arrow-up {
+    transform: translateY(-4px);
+  }
+
+  :is(.stroke-button, .arrow-link):hover .arrow-left {
+    transform: translateX(-4px);
+  }
+}
+
+/* ---------- Plates ---------- */
+
+.plate-frame {
+  transition: opacity 0.5s ease;
+}
+
+/*
+ * An image held by its top edge grows with the height of the plate, as far as the middle 70% of it, which
+ * holds the subject, still fits across the window.
+ */
+.plate-hung {
+  left: 50%;
+  width: max(100%, min(148svh, 142vw - 4.3rem));
+  translate: -50%;
+}
+
+@media (min-width: 64rem) {
+  .plate-hung {
+    width: max(100%, min(max(213svh, 102rem), 142vw - 4.3rem));
+  }
+}
+
+@media (max-width: 39.99rem) {
+  .plate-hung {
+    width: 100%;
+  }
+}
+
+/*
+ * An image with words in it sinks into the dark. The fade starts --rise above the text and is complete --run later, before the
+ * text begins.
+ */
+.caption-ground {
+  --rise: 10rem;
+  --run: 9rem;
+  position: absolute;
+  inset: calc(-1 * var(--rise)) 0 -6rem;
+  z-index: -1;
+  background: linear-gradient(
+    to bottom,
+    rgb(22 24 26 / 0) 0,
+    rgb(22 24 26 / 0.04) calc(var(--run) * 0.15),
+    rgb(22 24 26 / 0.14) calc(var(--run) * 0.28),
+    rgb(22 24 26 / 0.31) calc(var(--run) * 0.4),
+    rgb(22 24 26 / 0.53) calc(var(--run) * 0.52),
+    rgb(22 24 26 / 0.76) calc(var(--run) * 0.64),
+    rgb(22 24 26 / 0.9) calc(var(--run) * 0.74),
+    rgb(22 24 26) var(--run)
+  );
+}
+
+@media (min-width: 40rem) {
+  .caption-ground {
+    --rise: 13vw;
+    --run: 12vw;
+  }
+}
+
+/* Takes the place of the cursor over a live exhibit. */
+.launch-marker {
+  opacity: 0;
+  transform: translate3d(var(--mx, 0), var(--my, 0), 0);
+  transition: opacity 0.25s ease;
+}
+
+.launch-marker[data-following="true"] {
+  opacity: 1;
+  transition:
+    opacity 0.25s ease,
+    transform 0.22s var(--ease-out-soft);
+}
+
+/* ---------- Viewer ---------- */
+
+.viewer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+}
+
+@keyframes travel {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+.viewer-progress {
+  animation: travel 1.5s var(--ease-in-out-soft) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-progress {
+    animation-duration: 4s;
+  }
+
+  .stroke-button::before,
+  .launch-marker,
+  .arrow {
+    transition: none;
+  }
+}
